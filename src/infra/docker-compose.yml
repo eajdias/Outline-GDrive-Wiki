@@ -285,6 +285,7 @@ services:
       - "${EDGE_BIND_IP:-127.0.0.1}:${EDGE_PORT:-8091}:80"
     environment:
       CHAT_PUBLIC_URL: ${CHAT_PUBLIC_URL:-http://127.0.0.1:8091/chat}
+      EDGE_TRUST_PROXY_HEADERS: ${EDGE_TRUST_PROXY_HEADERS:-false}
     volumes:
       - ./edge/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./edge/routes.conf:/usr/local/openresty/nginx/conf/routes.conf:ro
