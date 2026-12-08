@@ -72,6 +72,19 @@ if [ "$COMPOSE_OVERLAY" = "$COMPOSE_PROD" ]; then
     [ -s "$INFRA_DIR/$cert" ] || die "TLS de produção exige $INFRA_DIR/$cert (a porta 443 falharia no boot do edge)"
   done
 fi
+if [ "$COMPOSE_OVERLAY" = "$COMPOSE_VPS" ]; then
+  public_url="$(grep -E '^OUTLINE_PUBLIC_URL=' "$ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+  case "$public_url" in
+    https://*)
+      trust="$(grep -E '^EDGE_TRUST_PROXY_HEADERS=' "$ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+      [ "$trust" = "true" ] || die "overlay vps com OUTLINE_PUBLIC_URL https exige EDGE_TRUST_PROXY_HEADERS=true no env (loop de redirect + rate-limit num bucket só sem ele)"
+      proxy_trust="$(grep -E '^PROXY_HEADERS_TRUSTED=' "$ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+      [ "$proxy_trust" = "true" ] || die "overlay vps com OUTLINE_PUBLIC_URL https exige PROXY_HEADERS_TRUSTED=true no env (CSRF do Outline atrás do proxy)"
+      bind_ip="$(grep -E '^EDGE_BIND_IP=' "$ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+      [ "${bind_ip:-127.0.0.1}" = "127.0.0.1" ] || die "overlay vps com URL https exige EDGE_BIND_IP=127.0.0.1 (TLS termina no proxy; nunca 0.0.0.0 ou IP público)"
+      ;;
+  esac
+fi
 compose config -q || die "compose config inválido"
 
 log "phase 3/6 backup (a menos que --no-backup)"
