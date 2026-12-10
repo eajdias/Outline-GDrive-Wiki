@@ -7,17 +7,9 @@ Wiki com busca + chat com citações, alimentados pelo Google Drive. Escreve no 
 
 ![Fluxo: Google Drive → importer → Outline (leitura) e AnythingLLM (perguntas); Outline e chat /chat/ → edge :8091](docs/assets/fluxo-arquitetura.png)
 
-## Para quem chega agora
+## Por onde começar
 
-| Preciso de | Onde |
-|---|---|
-| Subir do zero (~30 min: GCP, `.env`, `seed`, checagem) | [`docs/setup.md`](docs/setup.md) |
-| Operar a stack (saúde, sync, backup, credencial) | [`docs/runbook.md`](docs/runbook.md) |
-| Entender o desenho (contexto, containers, importação) | [`docs/architecture.md`](docs/architecture.md) |
-| Segredos e superfície de rede | [`docs/security.md`](docs/security.md) |
-| Contribuir (gate, regras, PR) | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) |
-
-O porquê de cada decisão fica em [`docs/adr/`](docs/adr/). Em divergência entre doc e código, o código vence e a doc é corrigida no mesmo commit.
+O índice completo da documentação — por tarefa, com arquitetura, segurança, serviços e ADRs — fica em [`docs/README.md`](docs/README.md). Para o caminho feliz: [`docs/setup.md`](docs/setup.md) (subir do zero) → [`docs/runbook.md`](docs/runbook.md) (operar) → [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) (desenvolver).
 
 ## Mapa do repositório
 

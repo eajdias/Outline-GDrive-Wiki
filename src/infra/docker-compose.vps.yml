@@ -4,8 +4,10 @@
 #   docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d
 #
 # Diferença para o prod dedicado (docker-compose.prod.yml): aqui o edge
-# continua em 127.0.0.1:8091 sem TLS — o TLS termina no reverse proxy do
-# host (ver host-nginx/wiki.conf.example). Só remove as portas de acesso
+# continua em 127.0.0.1:8091 sem TLS — o TLS termina fora do edge, no
+# reverse proxy do host em 80/443 (host-nginx/wiki.conf.example) ou num
+# proxy externo que chega numa porta dedicada liberada só para ele
+# (host-nginx/wiki-proxy.conf.example). Só remove as portas de acesso
 # direto, que colidiriam com outros serviços do host.
 
 services:
@@ -13,7 +15,7 @@ services:
     ports: !override [] # sem acesso direto; só via edge
     environment:
       URL: ${OUTLINE_PUBLIC_URL:?OUTLINE_PUBLIC_URL ausente}
-      # true atrás do host com TLS (fase domínio); false no teste HTTP via tailnet
+      # true atrás do proxy com TLS (domínio público); false no teste HTTP privado sem domínio
       FORCE_HTTPS: "${FORCE_HTTPS:-true}"
 
   uploads:

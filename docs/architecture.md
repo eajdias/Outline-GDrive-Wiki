@@ -8,52 +8,23 @@ Três papéis bem separados: o Drive guarda a verdade, o Outline serve leitura, 
 
 Quem usa o sistema e o que está fora dele:
 
-```mermaid
-flowchart TB
-    Reader["Leitor<br/>(navegador)"]
-    Editor["Editor<br/>(Google Docs)"]
-    Drive["Google Drive<br/>(externo: fonte da verdade)"]
-    Gemini["Gemini API<br/>(externo: chat + embeddings)"]
-    subgraph System["Outline GDrive Wiki"]
-        Edge["edge :8091"]
-    end
-    Editor -->|"cria / edita docs"| Drive
-    Reader -->|"lê wiki, pergunta no chat"| Edge
-    System -->|"lê docs, imagens"| Drive
-    System -->|"chat + embeddings"| Gemini
-```
+![Fluxo: Google Drive → importer → Outline (leitura) e AnythingLLM (perguntas); Outline e chat /chat/ → edge :8091](assets/fluxo-arquitetura.png)
+
+- **Leitor:** usa o wiki no navegador e pergunta no chat.
+- **Editor:** cria e edita documentos no Google Docs.
+- **Fora do sistema:** Google Drive (fonte da verdade) e a API do Gemini (chat + embeddings, via `llm-gateway`).
 
 O sistema nunca escreve no Drive — só lê (`drive.readonly` + `documents.readonly`). A IA é 100% remota via API; nada de modelo local.
 
 ## Containers
 
-O que roda no Compose e como se fala (nomes iguais aos serviços em `src/infra/docker-compose.yml`):
+Como os containers se falam (nomes iguais aos serviços em `src/infra/docker-compose.yml`):
 
-```mermaid
-flowchart TB
-    Edge["edge<br/>(openresty :8091, único publicado)"]
-    Outline["outline :3000<br/>(wiki de leitura)"]
-    Chat["chat :8080<br/>(POST /ask)"]
-    Importer["importer :8787<br/>(seed · apply · verify · serve)"]
-    RAG["anythingllm :3001<br/>(workspace kb-drive, /v1)"]
-    Gateway["llm-gateway :8090<br/>(rotação de chave/provedor)"]
-    PG["postgres<br/>(Outline + estado do importer)"]
-    Redis["redis<br/>(Outline + rate-limit do chat)"]
-
-    Edge -->|"/ → wiki + snippet"| Outline
-    Edge -->|"/chat/ → UI + /ask"| Chat
-    Edge -->|"POST /hooks/drive"| Importer
-    Edge -->|"GET /drive-image/..."| Importer
-    Chat -->|"POST /api/auth.info (cookie accessToken)"| Outline
-    Chat -->|"POST /v1/workspace/.../chat"| RAG
-    RAG -->|"chat + embeddings"| Gateway
-    Gateway -->|"cota esgotada? próxima chave"| Gemini
-    Importer -->|"documents.* (hash)"| Outline
-    Importer -->|"raw-text + metadata"| RAG
-    Chat -.->|"INCR + PEXPIRE (rate-limit)"| Redis
-    Outline & Chat & Importer -.-> PG
-    Outline -.-> Redis
-```
+- **edge** (`:8091`, único publicado): `/` → Outline com snippet do chat; `/chat/` → chat; `/hooks/drive` e `/drive-image/` → importer.
+- **chat** → Outline (`POST /api/auth.info`, sessão pelo cookie `accessToken`), AnythingLLM (`POST /v1/workspace/.../chat`) e Redis (rate-limit).
+- **AnythingLLM** → `llm-gateway` (chat + embeddings) → provedor LLM (rotação no `429`).
+- **importer** → Outline (`documents.*`, com hash) e AnythingLLM (raw-text + metadata).
+- **Postgres** serve Outline, chat e importer; **Redis** serve Outline e o rate-limit do chat — nenhum dos dois publica porta.
 
 No Compose, o chat espera `outline`, `anythingllm` e `redis` ficarem healthy antes de subir.
 
@@ -71,21 +42,11 @@ Detalhes de deploy (volumes, limites, overlays): `src/infra/README.md` e `src/in
 
 Como um doc novo chega aos dois destinos:
 
-```mermaid
-sequenceDiagram
-    participant Drive as Google Drive
-    participant Imp as importer
-    participant Out as Outline
-    participant Rag as AnythingLLM
-    Drive->>Imp: changes.watch / poll a cada 15 min
-    Imp->>Drive: changes.list incremental
-    Imp->>Imp: export HTML → markdown + hash
-    alt mudou
-        Imp->>Out: documents.create/update
-        Imp->>Rag: raw-text + update-embeddings
-    end
-    Imp->>Imp: checkpoint pageToken + dead_letters em falha
-```
+1. O `serve` detecta mudanças no Drive (`changes.watch`, com poll a cada 15 min de fallback).
+2. O importer lista as mudanças incrementais (`changes.list`).
+3. Cada doc novo/alterado é exportado (HTML → markdown) e hasheado.
+4. Se mudou, escreve nos dois destinos, de forma independente: `documents.create/update` no Outline e raw-text + `update-embeddings` no AnythingLLM.
+5. O checkpoint (`pageToken`) avança; falha num doc vai para `dead_letters` e não trava o resto.
 
 Regras de seleção: só Google Docs; pastas em `IMPORT_DRIVE_IGNORE_FOLDERS` ficam fora; cada pasta espelha a coleção homônima (`OUTLINE_COLLECTION_MAP` por ID) ou cai na default (`OUTLINE_DEFAULT_COLLECTION_ID`). A citação enviada ao RAG aponta para `${OUTLINE_PUBLIC_URL}/doc/<outlineId>`. O hash usa o schema `2` e inclui `OUTLINE_PUBLIC_URL`: trocar o schema invalida o estado anterior, e trocar a URL pública reindexa as citações no próximo `seed`. Canal do Drive expira em até 7 dias — o `serve` renova antes (`GET /healthz` mostra o estado). Doc com falha vai para `dead_letters` sem travar o resto. Detalhes de contrato em `apps/importer/README.md`.
 
@@ -95,20 +56,12 @@ O export HTML traz imagem como data URI; o importador troca por `/drive-image/<d
 
 ## Pergunta
 
-```mermaid
-sequenceDiagram
-    participant Nav as navegador (bolha ?embed=1)
-    participant Chat as chat POST /ask
-    participant Out as Outline /api/auth.info
-    participant Rag as AnythingLLM /v1/chat
-    Nav->>Chat: pergunta + cookie accessToken
-    Chat->>Out: valida sessão
-    Out-->>Chat: 200 ou 401
-    Chat->>Chat: rate-limit (Redis)
-    Chat->>Rag: query no workspace kb-drive
-    Rag-->>Chat: textResponse + sources[] (link + score)
-    Chat-->>Nav: resposta com citações ou "não encontrei"
-```
+1. O navegador (bolha com `?embed=1`) envia a pergunta (`POST /ask`) com o cookie `accessToken`.
+2. O chat valida a sessão em `POST /api/auth.info` do Outline (`200` ou `401`).
+3. O chat aplica o rate-limit (Redis).
+4. O chat consulta o workspace `kb-drive` no AnythingLLM (`/v1/chat`) — que chama o `llm-gateway` → provedor.
+5. O AnythingLLM devolve `textResponse` + `sources[]` (link + score).
+6. O chat responde com citações ou “não encontrei” (abaixo de `CHAT_MIN_SCORE`).
 
 O widget nativo do AnythingLLM não devolve `sources` — por isso a UI própria é o único caminho (ver ADR 0002). Limites e erros: [`runbook.md`](runbook.md).
 
@@ -120,6 +73,6 @@ O AnythingLLM não fala com o Gemini direto: aponta para o `llm-gateway`, que gu
 
 - Outline não tem busca vetorial: serve leitura, não pergunta.
 - Sem autenticação por documento — qualquer sessão válida do Outline alcança o acervo inteiro no chat (ver [`security.md`](security.md)).
-- Produção expõe 22/80/443; Postgres, Redis, AnythingLLM, llm-gateway, chat e importer nunca publicam porta. Em host compartilhado, 80/443 pertencem ao reverse proxy do host e o edge escuta só em `127.0.0.1:8091`. Com TLS em proxy externo, o host expõe só a porta dedicada, liberada para o IP do proxy.
+- No **host dedicado**, produção expõe 22/80/443 com TLS terminado no edge; Postgres, Redis, AnythingLLM, llm-gateway, chat e importer nunca publicam porta. Em **host compartilhado**, 80/443 pertencem ao proxy do host ou a porta dedicada liberada só para o proxy externo, e o edge escuta só em `127.0.0.1:8091` atrás dele.
 
 Decisões que explicam o "porquê": [`adr/`](adr/).
