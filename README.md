@@ -5,15 +5,7 @@
 
 Wiki com busca + chat com citações, alimentados pelo Google Drive. Escreve no Drive, lê no Outline, pergunta no chat — o importador mantém os dois destinos em sincronia.
 
-```mermaid
-flowchart LR
-    Drive["Google Drive"] --> Importer["importer"]
-    Importer --> Outline["Outline<br/>(leitura)"]
-    Importer --> RAG["AnythingLLM<br/>(perguntas)"]
-    Outline --> Edge["edge :8091"]
-    RAG --> Chat["chat /chat/"]
-    Chat --> Edge
-```
+![Fluxo: Google Drive → importer → Outline (leitura) e AnythingLLM (perguntas); Outline e chat /chat/ → edge :8091](docs/assets/fluxo-arquitetura.png)
 
 ## Para quem chega agora
 
