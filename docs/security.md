@@ -1,18 +1,44 @@
 # Segurança
 
-Modelo de ameaça: qualquer visitante com login válido no Outline. A wiki e o chat exigem sessão do Outline; não há autenticação por documento nem varredura de segredos no importador.
+Modelo de ameaça: qualquer visitante com login válido no Outline. A wiki e o chat exigem sessão do Outline; não há autenticação por documento nem varredura de segredos no importador. **Exposição pública do acervo não é suportada** — o desenho assume uso em rede interna/confiável.
 
 ## Onde moram os segredos
 
-`.env` fora do git (`600` no servidor), `.env.example` lista tudo sem valor. Chaves: `SECRET_KEY`/`UTILS_SECRET`, senha do Postgres, API keys do AnythingLLM, Outline e Gemini (`GEMINI_API_KEYS`, uma ou mais), `LLM_GATEWAY_TOKEN`, JSON da service account (fora do repo, via `DRIVE_SA_KEY_PATH`). Rotação em [`runbook.md`](runbook.md#trocar-credencial).
+`.env` fora do git (`600` no servidor); `.env.example` lista todos os nomes sem valor. Valores nunca em código, fixture, log ou documento.
 
-As chaves do provedor LLM vivem **só** no `llm-gateway`; o AnythingLLM fala com ele por `LLM_GATEWAY_TOKEN`. Rotacionar = editar `GEMINI_API_KEYS` e recriar o gateway.
+| Segredo | Onde mora | Quem consome | Rotação |
+|---|---|---|---|
+| `SECRET_KEY`, `UTILS_SECRET` | `.env` | Outline | Gerar novo valor, gravar no `.env`, reiniciar |
+| `POSTGRES_PASSWORD` (+ `POSTGRES_USER`/`POSTGRES_DB`) | `.env` | Postgres e serviços via URLs de conexão | Alinhar `.env`/URLs e reiniciar a stack |
+| `GEMINI_API_KEYS` (`GEMINI_API_KEY` legado) | `.env` | **Só o `llm-gateway`** | Editar a lista e recriar o gateway |
+| `LLM_GATEWAY_TOKEN` | `.env` | `llm-gateway` (auth) e AnythingLLM (cliente) | Trocar nos dois lados e recriar |
+| `ANYTHINGLLM_API_KEY` | `.env` (gerada após o primeiro boot) | Backend do chat | Regerar no AnythingLLM, gravar, recriar o chat |
+| `ANYTHINGLLM_AUTH_TOKEN`, `ANYTHINGLLM_JWT_SECRET` | `.env` | AnythingLLM | Gerar novo valor e reiniciar |
+| `OUTLINE_API_KEY` | `.env` (mint script ou UI) | Importer (único escrevente no Outline) | Nova chave em Settings → API + `.env` |
+| `DRIVE_WEBHOOK_TOKEN` | `.env` | Importer (valida notificações) | Trocar e reiniciar o `serve` |
+| `SMTP_*` | `.env` | Outline (magic link) | Trocar e reiniciar o Outline |
+| JSON da service account | Fora do repo, via `DRIVE_SA_KEY_PATH` | Importer | Nova chave no GCP + novo caminho |
 
-## Superfície de rede
+Procedimento completo de troca: [`runbook.md#trocar-credencial`](runbook.md#trocar-credencial).
 
-No local, o edge publica `127.0.0.1:8091` e o Outline publica `127.0.0.1:3000` para acesso direto; em host dedicado, o overlay prod remove as portas diretas e só o edge publica 22/80/443 com TLS; em host compartilhado, o overlay vps remove as portas diretas e o edge segue em `127.0.0.1:8091` atrás do reverse proxy do host (TLS no host). Quando o TLS termina num proxy externo, o host expõe uma porta dedicada liberada só para o IP do proxy e o edge continua em loopback, com `EDGE_TRUST_PROXY_HEADERS=true` para honrar `X-Forwarded-Proto`/`X-Real-IP`. Postgres, Redis, AnythingLLM, llm-gateway, chat e importer ficam na rede interna do compose. O AnythingLLM só fala `/v1` com API key — e a chave nunca vai ao navegador.
+## Superfície de rede por ambiente
 
-O overlay de produção remove as portas de dev com `!override`; `ports: []` sozinho **não** remove (o Compose soma listas no merge). Fora do Compose, o edge só confia em `X-Real-IP`/`X-Forwarded-For` quando o peer direto é privado (o próprio edge), então o rate limit do chat não é forjável por header.
+| Ambiente | O que publica porta | TLS termina em |
+|---|---|---|
+| Local/dev | Edge em `127.0.0.1:8091`; Outline/uploads diretos só em loopback | — (HTTP local) |
+| Host dedicado (`prod`) | Só o edge, 80/443 (SSH 22 do host) | Edge (`nginx.tls.conf`) |
+| VPS compartilhada, proxy do host | Edge em `127.0.0.1:8091` atrás do nginx do host (80/443) | Nginx do host |
+| VPS compartilhada, proxy externo | Porta dedicada do nginx do host (liberada só para o CIDR do proxy) → edge em loopback | Proxy externo |
+
+Postgres, Redis, AnythingLLM, llm-gateway, chat e importer **nunca** publicam porta no host — ficam na rede interna do Compose. O AnythingLLM só fala `/v1` com API key, e a chave nunca vai ao navegador.
+
+Detalhes de implementação que sustentam a tabela:
+
+- O overlay de produção remove as portas de dev com `!override`; `ports: []` sozinho **não** remove (o Compose soma listas no merge).
+- Com proxy à frente terminando o TLS, `EDGE_TRUST_PROXY_HEADERS=true` faz o edge honrar `X-Forwarded-Proto`/`X-Real-IP` do proxy; no overlay `prod` ele é forçado a `false`, porque ali o edge é o ponto exposto e header de cliente não é fonte confiável.
+- Fora do Compose, o edge só confia em `X-Real-IP`/`X-Forwarded-For` quando o peer direto é privado (o próprio edge), então o rate limit do chat não é forjável por header.
+
+Modos de exposição e comandos: [`runbook.md#modos-de-exposição-em-vps-compartilhada`](runbook.md#modos-de-exposição-em-vps-compartilhada).
 
 ## Quem vê o quê
 

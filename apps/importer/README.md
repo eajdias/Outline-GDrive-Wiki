@@ -2,12 +2,7 @@
 
 Lê Google Docs de um Drive compartilhado e escreve, independente e idempotente, no Outline e no AnythingLLM (`kb-drive`). Webhook (`changes.watch`) é o gatilho; `apply`/poll é o fallback.
 
-```mermaid
-flowchart LR
-    Docs["Google Docs"] -->|"export HTML"| Norm["normalize + hash"]
-    Norm -->|"mudou?"| Out["Outline documents.*"]
-    Norm -->|"mudou?"| Rag["AnythingLLM raw-text"]
-```
+![Fluxo: Google Docs → normalize + hash → Outline (documents.*) e AnythingLLM (raw-text)](../../docs/assets/fluxo-importer.png)
 
 Formato `raw-text`: `{ textContent, metadata: { title, url, description, origin: "drive" } }`.
 
@@ -16,9 +11,28 @@ Formato `raw-text`: `{ textContent, metadata: { title, url, description, origin:
 - Idempotência por hash; `verify` compara Drive ↔ estado ↔ workspace (exit 1 = divergência).
 - Imagens: rewrite para `/drive-image/<docId>/<objectId>`, `contentUri` via Docs API (`documents.readonly`), cache de 20 min, nada em disco.
 - Segredo fora do git; teste só com mock.
-- Comandos via compose (`importer`) ou direto: `node apps/importer/dist/src/cli.js <seed|apply|verify|serve>`.
 
-```powershell
+## Comandos
+
+Via stack (caminho suportado, do `runbook`):
+
+```bash
+docker compose -f src/infra/docker-compose.yml run --rm --no-deps importer seed    # carga inicial
+docker compose -f src/infra/docker-compose.yml run --rm --no-deps importer apply   # incremental
+docker compose -f src/infra/docker-compose.yml run --rm --no-deps importer verify  # exit 1 = divergência
+docker compose -f src/infra/docker-compose.yml up -d importer                      # serve contínuo
+```
+
+Direto no host (dev, requer build prévio e serviços/env acessíveis):
+
+```bash
+npm run build --workspace=@kb/importer
+node apps/importer/dist/src/cli.js <seed|apply|verify|serve>
+```
+
+Gate do workspace:
+
+```bash
 npm run verify --workspace=@kb/importer
 ```
 
