@@ -8,6 +8,10 @@ STAMP="$(date +%Y%m%d-%H%M)"
 DEST="/backups"
 KEEP="${BACKUP_KEEP_DAILY:-7}"
 
+# pg_dump over TCP uses SCRAM; the password arrives via the compose env.
+: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD ausente no ambiente do backup}"
+export PGPASSWORD="$POSTGRES_PASSWORD"
+
 echo "== postgres dump =="
 pg_dump -h postgres -U "$POSTGRES_USER" -Fc "$POSTGRES_DB" -f "/tmp/pg-$STAMP.dump"
 cp "/tmp/pg-$STAMP.dump" "$DEST/pg-$STAMP.dump"
