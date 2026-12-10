@@ -1,0 +1,47 @@
+# Exemplo de vhost no nginx do HOST para quando o TLS termina num proxy
+# EXTERNO (outra máquina/serviço) e o tráfego chega nesta VPS por uma porta
+# dedicada — não 80/443. O proxy precisa enviar Host e X-Forwarded-For.
+#
+# Instalar (no host, uma vez):
+#   sudo cp wiki-proxy.conf.example /etc/nginx/sites-enabled/wiki.conf
+#   sudo sed -i "s/wiki.exemplo.com/<dominio-real>/; \
+#     s/__PROXY_PORT__/<porta-dedicada>/; \
+#     s|__PROXY_CIDR__|<cidr-do-proxy>|" /etc/nginx/sites-enabled/wiki.conf
+#   sudo nginx -t && sudo systemctl reload nginx
+#
+# Libere a porta só para o proxy no firewall (exemplo UFW):
+#   sudo ufw allow from <cidr-do-proxy> to any port <porta-dedicada> proto tcp
+#
+# No .env do compose: URL, OUTLINE_PUBLIC_URL e CHAT_PUBLIC_URL em
+# https://<dominio-real>, EDGE_BIND_IP=127.0.0.1, FORCE_HTTPS=true,
+# PROXY_HEADERS_TRUSTED=true e EDGE_TRUST_PROXY_HEADERS=true (o edge precisa
+# repassar IP e protocolo do proxy). Depois DEPLOY_ENV=vps ./src/infra/deploy.sh
+# e importer seed (OUTLINE_PUBLIC_URL novo reindexa as citações).
+
+server {
+    listen __PROXY_PORT__;
+    server_name wiki.exemplo.com;
+
+    client_max_body_size 50M;
+
+    # Restaura o IP do cliente a partir do proxy. Sem isso o rate limit do
+    # chat trata todos os visitantes como o IP do proxy (um único bucket).
+    set_real_ip_from __PROXY_CIDR__;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    location / {
+        proxy_pass http://127.0.0.1:8091;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # TLS termina no proxy externo: o app precisa enxergar https.
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 3600s;
+        proxy_connect_timeout 75s;
+        proxy_cache_bypass $http_upgrade;
+    }
+}

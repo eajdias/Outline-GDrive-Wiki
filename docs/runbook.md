@@ -100,7 +100,7 @@ Limites em `src/infra/.env.example`: corpo 8 KB, 10 perguntas/janela/IP, pergunt
 
 ## Reverse proxy do host (VPS compartilhada)
 
-Quando 80/443 já pertencem ao nginx do host, o edge nunca binda essas portas: o modo `vps` mantém o edge no IP configurado em `EDGE_BIND_IP` e o host termina o TLS. Deploy sempre com `DEPLOY_ENV=vps ./src/infra/deploy.sh`.
+Quando 80/443 já pertencem ao nginx do host, o edge nunca binda essas portas: o modo `vps` mantém o edge no IP configurado em `EDGE_BIND_IP` e o host termina o TLS. Deploy sempre com `DEPLOY_ENV=vps ./src/infra/deploy.sh`. Se o TLS termina num proxy externo, o host escuta numa porta dedicada (Fase 2b) e o edge fica em `127.0.0.1`.
 
 ### Fase 1 — teste privado no tailnet (sem domínio)
 
@@ -131,6 +131,36 @@ sudo certbot --nginx -d <dominio-real>
 ```
 
 No `.env`: `EDGE_BIND_IP=127.0.0.1`, `FORCE_HTTPS=true`, e `URL`, `OUTLINE_PUBLIC_URL`, `CHAT_PUBLIC_URL` com `https://<dominio-real>`. Depois `DEPLOY_ENV=vps ./src/infra/deploy.sh --yes` + `seed` (a troca de `OUTLINE_PUBLIC_URL` reindexa as citações).
+
+### Fase 2b — TLS num proxy externo, porta dedicada
+
+Quando o TLS termina num proxy de fora da VPS (e 80/443 do host não são usados para o wiki), o proxy fala HTTP com esta VPS numa porta dedicada. O nginx do host recebe nessa porta e repassa ao edge em `127.0.0.1:8091`:
+
+```bash
+sudo cp src/infra/host-nginx/wiki-proxy.conf.example /etc/nginx/sites-enabled/wiki.conf
+sudo sed -i "s/wiki.exemplo.com/<dominio-real>/; s/__PROXY_PORT__/<porta-dedicada>/; s|__PROXY_CIDR__|<cidr-do-proxy>|" /etc/nginx/sites-enabled/wiki.conf
+sudo nginx -t && sudo systemctl reload nginx
+sudo ufw allow from <cidr-do-proxy> to any port <porta-dedicada> proto tcp
+```
+
+No `.env`:
+
+```bash
+EDGE_BIND_IP=127.0.0.1
+FORCE_HTTPS=true
+PROXY_HEADERS_TRUSTED=true
+EDGE_TRUST_PROXY_HEADERS=true
+URL=https://<dominio-real>
+OUTLINE_PUBLIC_URL=https://<dominio-real>
+CHAT_PUBLIC_URL=https://<dominio-real>/chat
+```
+
+```bash
+DEPLOY_ENV=vps ./src/infra/deploy.sh --yes
+docker compose -f src/infra/docker-compose.yml -f src/infra/docker-compose.vps.yml run --rm --no-deps importer seed
+```
+
+No proxy externo: destino `<ip-desta-vps>:<porta-dedicada>`, `Host` = domínio e `X-Forwarded-For` com o IP do cliente. `EDGE_TRUST_PROXY_HEADERS=true` é o que faz o edge repassar `X-Forwarded-Proto`/`X-Real-IP`; sem ele o Outline entra em loop de redirect (`FORCE_HTTPS`) e o rate limit do chat cai num bucket só. No overlay `prod` ele é forçado a `false`, porque ali o edge é o ponto exposto.
 
 ## Backup e restore
 

@@ -21,6 +21,9 @@ services:
     ports: !override
       - "80:80"
       - "443:443"
+    environment:
+      # O edge termina o TLS e é exposto direto: header de cliente não é fonte.
+      EDGE_TRUST_PROXY_HEADERS: "false"
     volumes:
       - ./edge/routes.conf:/usr/local/openresty/nginx/conf/routes.conf:ro
       - ./edge/nginx.tls.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
